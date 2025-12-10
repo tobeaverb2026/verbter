@@ -3,12 +3,28 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertArticleSchema, insertCommentSchema, type Category } from "@shared/schema";
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
+import { setupAuth, isAuthenticated } from "./replitAuth";
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
   
+  // Setup Replit Auth
+  await setupAuth(app);
+
+  // Auth routes
+  app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      res.json(user);
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
+
   // Get Stripe publishable key
   app.get("/api/stripe/publishable-key", async (req: Request, res: Response) => {
     try {
@@ -92,7 +108,8 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/articles", async (req: Request, res: Response) => {
+  // Protected article management routes (require authentication)
+  app.post("/api/articles", isAuthenticated, async (req: Request, res: Response) => {
     try {
       const parsed = insertArticleSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -105,7 +122,7 @@ export async function registerRoutes(
     }
   });
 
-  app.put("/api/articles/:id", async (req: Request, res: Response) => {
+  app.put("/api/articles/:id", isAuthenticated, async (req: Request, res: Response) => {
     try {
       const article = await storage.updateArticle(req.params.id, req.body);
       if (!article) {
@@ -117,7 +134,7 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/articles/:id", async (req: Request, res: Response) => {
+  app.delete("/api/articles/:id", isAuthenticated, async (req: Request, res: Response) => {
     try {
       await storage.deleteArticle(req.params.id);
       res.status(204).send();

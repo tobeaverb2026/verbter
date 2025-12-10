@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Link } from "wouter";
@@ -25,8 +25,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ArrowLeft, Plus, Trash2, Eye, Loader2 } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, Eye, Loader2, LogIn, LogOut } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+import { isUnauthorizedError } from "@/lib/authUtils";
 import type { Article, Category } from "@shared/schema";
 import { format } from "date-fns";
 
@@ -49,9 +51,22 @@ const categoryColors: Record<string, string> = {
 export default function Admin() {
   const [showForm, setShowForm] = useState(false);
   const { toast } = useToast();
+  const { user, isLoading: authLoading, isAuthenticated } = useAuth();
+
+  // Redirect to login if not authenticated
+  useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      toast({
+        title: "Authentication Required",
+        description: "Please log in to access the admin panel.",
+        variant: "destructive",
+      });
+    }
+  }, [authLoading, isAuthenticated, toast]);
 
   const { data: articles = [], isLoading } = useQuery<Article[]>({
     queryKey: ["/api/articles"],
+    enabled: isAuthenticated,
   });
 
   const form = useForm<ArticleFormData>({
@@ -76,7 +91,18 @@ export default function Admin() {
       setShowForm(false);
       toast({ title: "Article published", description: "Your article is now live." });
     },
-    onError: () => {
+    onError: (error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
       toast({ title: "Error", description: "Failed to publish article.", variant: "destructive" });
     },
   });
@@ -89,7 +115,18 @@ export default function Admin() {
       queryClient.invalidateQueries({ queryKey: ["/api/articles"] });
       toast({ title: "Article deleted", description: "The article has been removed." });
     },
-    onError: () => {
+    onError: (error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
       toast({ title: "Error", description: "Failed to delete article.", variant: "destructive" });
     },
   });
@@ -103,6 +140,52 @@ export default function Admin() {
     return Math.max(1, Math.ceil(words / 200));
   };
 
+  // Loading state
+  if (authLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  // Not authenticated - show login prompt
+  if (!isAuthenticated) {
+    return (
+      <div className="max-w-md mx-auto py-16 text-center">
+        <Card>
+          <CardContent className="pt-8 space-y-6">
+            <div className="mx-auto w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center">
+              <LogIn className="w-8 h-8 text-primary" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-2xl font-bold" data-testid="text-login-required">
+                Admin Access Required
+              </h1>
+              <p className="text-muted-foreground">
+                Please log in to manage articles and access the admin panel.
+              </p>
+            </div>
+            <div className="flex flex-col gap-3">
+              <a href="/api/login">
+                <Button className="w-full" data-testid="button-login">
+                  <LogIn className="w-4 h-4 mr-2" />
+                  Log in
+                </Button>
+              </a>
+              <Link href="/">
+                <Button variant="outline" className="w-full" data-testid="button-back-home">
+                  <ArrowLeft className="w-4 h-4 mr-2" />
+                  Back to Home
+                </Button>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-4xl mx-auto py-8">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
@@ -115,13 +198,26 @@ export default function Admin() {
           </Link>
           <h1 className="text-2xl font-bold">Manage Articles</h1>
         </div>
-        <Button 
-          onClick={() => setShowForm(!showForm)}
-          data-testid="button-new-article"
-        >
-          <Plus className="w-4 h-4 mr-2" />
-          New Article
-        </Button>
+        <div className="flex items-center gap-3">
+          {user && (
+            <span className="text-sm text-muted-foreground" data-testid="text-user-info">
+              {user.firstName || user.email || "Admin"}
+            </span>
+          )}
+          <a href="/api/logout">
+            <Button variant="outline" size="sm" data-testid="button-logout">
+              <LogOut className="w-4 h-4 mr-2" />
+              Log out
+            </Button>
+          </a>
+          <Button 
+            onClick={() => setShowForm(!showForm)}
+            data-testid="button-new-article"
+          >
+            <Plus className="w-4 h-4 mr-2" />
+            New Article
+          </Button>
+        </div>
       </div>
 
       {showForm && (

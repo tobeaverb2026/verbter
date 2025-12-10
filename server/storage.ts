@@ -1,16 +1,21 @@
 import { 
-  articles, comments, articleLikes, commentLikes, donations,
+  articles, comments, articleLikes, commentLikes, donations, users,
   type Article, type InsertArticle,
   type Comment, type InsertComment, type CommentWithReplies,
   type ArticleLike, type InsertArticleLike,
   type CommentLike, type InsertCommentLike,
   type Donation, type InsertDonation,
-  type Category
+  type Category,
+  type User, type UpsertUser
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, sql, isNull } from "drizzle-orm";
 
 export interface IStorage {
+  // Users (for Replit Auth)
+  getUser(id: string): Promise<User | undefined>;
+  upsertUser(user: UpsertUser): Promise<User>;
+  
   // Articles
   getArticles(category?: Category): Promise<Article[]>;
   getArticle(id: string): Promise<Article | undefined>;
@@ -37,6 +42,27 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
+  // Users (for Replit Auth)
+  async getUser(id: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user;
+  }
+
+  async upsertUser(userData: UpsertUser): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(userData)
+      .onConflictDoUpdate({
+        target: users.id,
+        set: {
+          ...userData,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return user;
+  }
+
   // Articles
   async getArticles(category?: Category): Promise<Article[]> {
     if (category) {
