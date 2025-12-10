@@ -5,6 +5,7 @@ import { createServer } from "http";
 import { runMigrations } from "stripe-replit-sync";
 import { getStripeSync } from "./stripeClient";
 import { WebhookHandlers } from "./webhookHandlers";
+import { storage } from "./storage";
 
 const app = express();
 const httpServer = createServer(app);
@@ -37,8 +38,7 @@ async function initStripe() {
   try {
     log("Initializing Stripe schema...", "stripe");
     await runMigrations({ 
-      databaseUrl,
-      schema: "stripe"
+      databaseUrl
     });
     log("Stripe schema ready", "stripe");
 
@@ -135,9 +135,26 @@ app.use((req, res, next) => {
   next();
 });
 
+// Publish scheduled articles every minute
+async function checkScheduledArticles() {
+  try {
+    const count = await storage.publishScheduledArticles();
+    if (count > 0) {
+      log(`Published ${count} scheduled article(s)`, "scheduler");
+    }
+  } catch (error) {
+    console.error("Error publishing scheduled articles:", error);
+  }
+}
+
 (async () => {
   await initStripe();
   await registerRoutes(httpServer, app);
+
+  // Start scheduled article publisher (checks every minute)
+  setInterval(checkScheduledArticles, 60 * 1000);
+  // Also run once on startup
+  await checkScheduledArticles();
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;

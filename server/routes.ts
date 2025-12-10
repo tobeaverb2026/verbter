@@ -13,15 +13,28 @@ export async function registerRoutes(
   // Setup Replit Auth
   await setupAuth(app);
 
-  // Auth routes
-  app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
+  // Auth routes - returns user or null (no auth required)
+  app.get('/api/auth/user', async (req: any, res) => {
     try {
+      if (!req.isAuthenticated() || !req.user?.claims?.sub) {
+        return res.json(null);
+      }
       const userId = req.user.claims.sub;
       const user = await storage.getUser(userId);
       res.json(user);
     } catch (error) {
       console.error("Error fetching user:", error);
-      res.status(500).json({ message: "Failed to fetch user" });
+      res.json(null);
+    }
+  });
+
+  // Get all articles for admin (includes drafts and scheduled)
+  app.get('/api/admin/articles', isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const articles = await storage.getAllArticles();
+      res.json(articles);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
     }
   });
 
@@ -81,6 +94,20 @@ export async function registerRoutes(
       res.json({ url: session.url });
     } catch (error: any) {
       console.error("Donation error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Search articles (must be before /api/articles/:id to match first)
+  app.get("/api/articles/search", async (req: Request, res: Response) => {
+    try {
+      const query = req.query.q as string;
+      if (!query || query.length < 2) {
+        return res.json([]);
+      }
+      const articles = await storage.searchArticles(query);
+      res.json(articles);
+    } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });

@@ -33,6 +33,10 @@ export type User = typeof users.$inferSelect;
 export const categories = ["relationship", "life", "philosophy"] as const;
 export type Category = typeof categories[number];
 
+// Article status enum
+export const articleStatuses = ["draft", "scheduled", "published"] as const;
+export type ArticleStatus = typeof articleStatuses[number];
+
 // Articles table
 export const articles = pgTable("articles", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -40,7 +44,9 @@ export const articles = pgTable("articles", {
   content: text("content").notNull(),
   excerpt: text("excerpt").notNull(),
   category: text("category").notNull().$type<Category>(),
+  status: text("status").notNull().default("published").$type<ArticleStatus>(),
   publishedAt: timestamp("published_at").defaultNow().notNull(),
+  scheduledPublishAt: timestamp("scheduled_publish_at"),
   readTime: integer("read_time").notNull().default(5),
   likesCount: integer("likes_count").notNull().default(0),
 });
@@ -121,6 +127,8 @@ export const insertArticleSchema = createInsertSchema(articles).omit({
   id: true,
   publishedAt: true,
   likesCount: true,
+}).extend({
+  scheduledPublishAt: z.string().nullable().optional(),
 });
 
 export const insertCommentSchema = createInsertSchema(comments).omit({

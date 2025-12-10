@@ -25,11 +25,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ArrowLeft, Plus, Trash2, Eye, Loader2, LogIn, LogOut } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ArrowLeft, Plus, Trash2, Eye, Loader2, LogIn, LogOut, Calendar, FileText, Send } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { isUnauthorizedError } from "@/lib/authUtils";
-import type { Article, Category } from "@shared/schema";
+import type { Article, ArticleStatus } from "@shared/schema";
 import { format } from "date-fns";
 
 const articleSchema = z.object({
@@ -37,7 +38,9 @@ const articleSchema = z.object({
   content: z.string().min(50, "Content must be at least 50 characters"),
   excerpt: z.string().min(10, "Excerpt must be at least 10 characters").max(300),
   category: z.enum(["relationship", "life", "philosophy"]),
+  status: z.enum(["draft", "scheduled", "published"]),
   readTime: z.number().min(1).max(60),
+  scheduledPublishAt: z.string().nullable().optional(),
 });
 
 type ArticleFormData = z.infer<typeof articleSchema>;
@@ -48,12 +51,24 @@ const categoryColors: Record<string, string> = {
   philosophy: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
 };
 
+const statusColors: Record<string, string> = {
+  draft: "bg-slate-100 text-slate-800 dark:bg-slate-900/30 dark:text-slate-300",
+  scheduled: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300",
+  published: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300",
+};
+
+const statusIcons: Record<string, typeof FileText> = {
+  draft: FileText,
+  scheduled: Calendar,
+  published: Send,
+};
+
 export default function Admin() {
   const [showForm, setShowForm] = useState(false);
+  const [editingArticle, setEditingArticle] = useState<Article | null>(null);
   const { toast } = useToast();
   const { user, isLoading: authLoading, isAuthenticated } = useAuth();
 
-  // Redirect to login if not authenticated
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
       toast({
@@ -65,7 +80,7 @@ export default function Admin() {
   }, [authLoading, isAuthenticated, toast]);
 
   const { data: articles = [], isLoading } = useQuery<Article[]>({
-    queryKey: ["/api/articles"],
+    queryKey: ["/api/admin/articles"],
     enabled: isAuthenticated,
   });
 
@@ -76,9 +91,30 @@ export default function Admin() {
       content: "",
       excerpt: "",
       category: "life",
+      status: "published",
       readTime: 5,
+      scheduledPublishAt: null,
     },
   });
+
+  const watchStatus = form.watch("status");
+
+  useEffect(() => {
+    if (editingArticle) {
+      form.reset({
+        title: editingArticle.title,
+        content: editingArticle.content,
+        excerpt: editingArticle.excerpt,
+        category: editingArticle.category as "relationship" | "life" | "philosophy",
+        status: editingArticle.status as "draft" | "scheduled" | "published",
+        readTime: editingArticle.readTime,
+        scheduledPublishAt: editingArticle.scheduledPublishAt 
+          ? new Date(editingArticle.scheduledPublishAt).toISOString().slice(0, 16) 
+          : null,
+      });
+      setShowForm(true);
+    }
+  }, [editingArticle, form]);
 
   const createMutation = useMutation({
     mutationFn: async (data: ArticleFormData) => {
@@ -86,10 +122,18 @@ export default function Admin() {
       return res.json();
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/articles"] });
       queryClient.invalidateQueries({ queryKey: ["/api/articles"] });
       form.reset();
       setShowForm(false);
-      toast({ title: "Article published", description: "Your article is now live." });
+      toast({ 
+        title: "Article created", 
+        description: form.getValues("status") === "published" 
+          ? "Your article is now live." 
+          : form.getValues("status") === "scheduled"
+          ? "Your article is scheduled for publication."
+          : "Your draft has been saved."
+      });
     },
     onError: (error) => {
       if (isUnauthorizedError(error)) {
@@ -103,7 +147,36 @@ export default function Admin() {
         }, 500);
         return;
       }
-      toast({ title: "Error", description: "Failed to publish article.", variant: "destructive" });
+      toast({ title: "Error", description: "Failed to create article.", variant: "destructive" });
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: ArticleFormData }) => {
+      const res = await apiRequest("PUT", `/api/articles/${id}`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/articles"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/articles"] });
+      form.reset();
+      setShowForm(false);
+      setEditingArticle(null);
+      toast({ title: "Article updated", description: "Your changes have been saved." });
+    },
+    onError: (error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast({ title: "Error", description: "Failed to update article.", variant: "destructive" });
     },
   });
 
@@ -112,6 +185,7 @@ export default function Admin() {
       await apiRequest("DELETE", `/api/articles/${id}`);
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/articles"] });
       queryClient.invalidateQueries({ queryKey: ["/api/articles"] });
       toast({ title: "Article deleted", description: "The article has been removed." });
     },
@@ -132,7 +206,15 @@ export default function Admin() {
   });
 
   const onSubmit = (data: ArticleFormData) => {
-    createMutation.mutate(data);
+    if (data.status !== "scheduled") {
+      data.scheduledPublishAt = null;
+    }
+    
+    if (editingArticle) {
+      updateMutation.mutate({ id: editingArticle.id, data });
+    } else {
+      createMutation.mutate(data);
+    }
   };
 
   const estimateReadTime = (content: string) => {
@@ -140,7 +222,30 @@ export default function Admin() {
     return Math.max(1, Math.ceil(words / 200));
   };
 
-  // Loading state
+  const handleNewArticle = () => {
+    setEditingArticle(null);
+    form.reset({
+      title: "",
+      content: "",
+      excerpt: "",
+      category: "life",
+      status: "published",
+      readTime: 5,
+      scheduledPublishAt: null,
+    });
+    setShowForm(!showForm);
+  };
+
+  const handleCancel = () => {
+    setShowForm(false);
+    setEditingArticle(null);
+    form.reset();
+  };
+
+  const filterArticlesByStatus = (status: ArticleStatus) => {
+    return articles.filter(a => a.status === status);
+  };
+
   if (authLoading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
@@ -149,7 +254,6 @@ export default function Admin() {
     );
   }
 
-  // Not authenticated - show login prompt
   if (!isAuthenticated) {
     return (
       <div className="max-w-md mx-auto py-16 text-center">
@@ -186,6 +290,79 @@ export default function Admin() {
     );
   }
 
+  const ArticleList = ({ articleList, emptyMessage }: { articleList: Article[]; emptyMessage: string }) => (
+    articleList.length > 0 ? (
+      <div className="space-y-3">
+        {articleList.map((article) => {
+          const StatusIcon = statusIcons[article.status] || FileText;
+          return (
+            <Card key={article.id} className="p-4" data-testid={`card-manage-article-${article.id}`}>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex-1 min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge 
+                      variant="secondary" 
+                      className={`text-xs ${categoryColors[article.category] || ""}`}
+                    >
+                      {article.category}
+                    </Badge>
+                    <Badge 
+                      variant="secondary" 
+                      className={`text-xs ${statusColors[article.status] || ""}`}
+                    >
+                      <StatusIcon className="w-3 h-3 mr-1" />
+                      {article.status}
+                    </Badge>
+                    <span className="text-xs text-muted-foreground">
+                      {format(new Date(article.publishedAt), "MMM d, yyyy")}
+                    </span>
+                    {article.scheduledPublishAt && article.status === "scheduled" && (
+                      <span className="text-xs text-blue-600 dark:text-blue-400">
+                        Scheduled: {format(new Date(article.scheduledPublishAt), "MMM d, yyyy h:mm a")}
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-medium truncate">{article.title}</h3>
+                  <p className="text-sm text-muted-foreground line-clamp-1">{article.excerpt}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button 
+                    variant="ghost" 
+                    size="sm"
+                    onClick={() => setEditingArticle(article)}
+                    data-testid={`button-edit-${article.id}`}
+                  >
+                    Edit
+                  </Button>
+                  {article.status === "published" && (
+                    <Link href={`/article/${article.id}`}>
+                      <Button variant="ghost" size="icon" data-testid={`button-view-${article.id}`}>
+                        <Eye className="w-4 h-4" />
+                      </Button>
+                    </Link>
+                  )}
+                  <Button 
+                    variant="ghost" 
+                    size="icon"
+                    onClick={() => deleteMutation.mutate(article.id)}
+                    disabled={deleteMutation.isPending}
+                    data-testid={`button-delete-${article.id}`}
+                  >
+                    <Trash2 className="w-4 h-4 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+    ) : (
+      <p className="text-center text-muted-foreground py-8" data-testid="text-no-articles">
+        {emptyMessage}
+      </p>
+    )
+  );
+
   return (
     <div className="max-w-4xl mx-auto py-8">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
@@ -211,7 +388,7 @@ export default function Admin() {
             </Button>
           </a>
           <Button 
-            onClick={() => setShowForm(!showForm)}
+            onClick={handleNewArticle}
             data-testid="button-new-article"
           >
             <Plus className="w-4 h-4 mr-2" />
@@ -223,7 +400,7 @@ export default function Admin() {
       {showForm && (
         <Card className="mb-8">
           <CardHeader>
-            <CardTitle>Create New Article</CardTitle>
+            <CardTitle>{editingArticle ? "Edit Article" : "Create New Article"}</CardTitle>
           </CardHeader>
           <CardContent>
             <Form {...form}>
@@ -246,28 +423,89 @@ export default function Admin() {
                   )}
                 />
 
-                <FormField
-                  control={form.control}
-                  name="category"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Category</FormLabel>
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="category"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Category</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value}>
+                          <FormControl>
+                            <SelectTrigger data-testid="select-category">
+                              <SelectValue placeholder="Select category" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="relationship">Relationship</SelectItem>
+                            <SelectItem value="life">Life</SelectItem>
+                            <SelectItem value="philosophy">Philosophy</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="status"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Status</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value}>
+                          <FormControl>
+                            <SelectTrigger data-testid="select-status">
+                              <SelectValue placeholder="Select status" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="draft">
+                              <div className="flex items-center gap-2">
+                                <FileText className="w-4 h-4" />
+                                Draft
+                              </div>
+                            </SelectItem>
+                            <SelectItem value="scheduled">
+                              <div className="flex items-center gap-2">
+                                <Calendar className="w-4 h-4" />
+                                Scheduled
+                              </div>
+                            </SelectItem>
+                            <SelectItem value="published">
+                              <div className="flex items-center gap-2">
+                                <Send className="w-4 h-4" />
+                                Published
+                              </div>
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {watchStatus === "scheduled" && (
+                  <FormField
+                    control={form.control}
+                    name="scheduledPublishAt"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Scheduled Publish Date & Time</FormLabel>
                         <FormControl>
-                          <SelectTrigger data-testid="select-category">
-                            <SelectValue placeholder="Select category" />
-                          </SelectTrigger>
+                          <Input 
+                            type="datetime-local"
+                            {...field}
+                            value={field.value || ""}
+                            data-testid="input-scheduled-date"
+                          />
                         </FormControl>
-                        <SelectContent>
-                          <SelectItem value="relationship">Relationship</SelectItem>
-                          <SelectItem value="life">Life</SelectItem>
-                          <SelectItem value="philosophy">Philosophy</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
 
                 <FormField
                   control={form.control}
@@ -335,18 +573,20 @@ export default function Admin() {
                 <div className="flex gap-3">
                   <Button 
                     type="submit" 
-                    disabled={createMutation.isPending}
-                    data-testid="button-publish"
+                    disabled={createMutation.isPending || updateMutation.isPending}
+                    data-testid="button-save"
                   >
-                    {createMutation.isPending && (
+                    {(createMutation.isPending || updateMutation.isPending) && (
                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                     )}
-                    Publish Article
+                    {editingArticle ? "Save Changes" : 
+                      watchStatus === "published" ? "Publish" :
+                      watchStatus === "scheduled" ? "Schedule" : "Save Draft"}
                   </Button>
                   <Button 
                     type="button" 
                     variant="outline" 
-                    onClick={() => setShowForm(false)}
+                    onClick={handleCancel}
                     data-testid="button-cancel"
                   >
                     Cancel
@@ -358,59 +598,56 @@ export default function Admin() {
         </Card>
       )}
 
-      <div className="space-y-4">
-        <h2 className="text-lg font-semibold">Published Articles ({articles.length})</h2>
-        
-        {isLoading ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : articles.length > 0 ? (
-          <div className="space-y-3">
-            {articles.map((article) => (
-              <Card key={article.id} className="p-4" data-testid={`card-manage-article-${article.id}`}>
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge 
-                        variant="secondary" 
-                        className={`text-xs ${categoryColors[article.category] || ""}`}
-                      >
-                        {article.category}
-                      </Badge>
-                      <span className="text-xs text-muted-foreground">
-                        {format(new Date(article.publishedAt), "MMM d, yyyy")}
-                      </span>
-                    </div>
-                    <h3 className="font-medium truncate">{article.title}</h3>
-                    <p className="text-sm text-muted-foreground line-clamp-1">{article.excerpt}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Link href={`/article/${article.id}`}>
-                      <Button variant="ghost" size="icon" data-testid={`button-view-${article.id}`}>
-                        <Eye className="w-4 h-4" />
-                      </Button>
-                    </Link>
-                    <Button 
-                      variant="ghost" 
-                      size="icon"
-                      onClick={() => deleteMutation.mutate(article.id)}
-                      disabled={deleteMutation.isPending}
-                      data-testid={`button-delete-${article.id}`}
-                    >
-                      <Trash2 className="w-4 h-4 text-destructive" />
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            ))}
-          </div>
-        ) : (
-          <p className="text-center text-muted-foreground py-8" data-testid="text-no-articles">
-            No articles yet. Create your first article above.
-          </p>
-        )}
-      </div>
+      <Tabs defaultValue="all" className="space-y-4">
+        <TabsList data-testid="tabs-article-status">
+          <TabsTrigger value="all" data-testid="tab-all">
+            All ({articles.length})
+          </TabsTrigger>
+          <TabsTrigger value="published" data-testid="tab-published">
+            Published ({filterArticlesByStatus("published").length})
+          </TabsTrigger>
+          <TabsTrigger value="scheduled" data-testid="tab-scheduled">
+            Scheduled ({filterArticlesByStatus("scheduled").length})
+          </TabsTrigger>
+          <TabsTrigger value="draft" data-testid="tab-drafts">
+            Drafts ({filterArticlesByStatus("draft").length})
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="all">
+          {isLoading ? (
+            <div className="flex justify-center py-8">
+              <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : (
+            <ArticleList 
+              articleList={articles} 
+              emptyMessage="No articles yet. Create your first article above." 
+            />
+          )}
+        </TabsContent>
+
+        <TabsContent value="published">
+          <ArticleList 
+            articleList={filterArticlesByStatus("published")} 
+            emptyMessage="No published articles." 
+          />
+        </TabsContent>
+
+        <TabsContent value="scheduled">
+          <ArticleList 
+            articleList={filterArticlesByStatus("scheduled")} 
+            emptyMessage="No scheduled articles." 
+          />
+        </TabsContent>
+
+        <TabsContent value="draft">
+          <ArticleList 
+            articleList={filterArticlesByStatus("draft")} 
+            emptyMessage="No draft articles." 
+          />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

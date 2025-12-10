@@ -18,10 +18,13 @@ export interface IStorage {
   
   // Articles
   getArticles(category?: Category): Promise<Article[]>;
+  getAllArticles(): Promise<Article[]>;
+  searchArticles(query: string): Promise<Article[]>;
   getArticle(id: string): Promise<Article | undefined>;
   createArticle(article: InsertArticle): Promise<Article>;
   updateArticle(id: string, article: Partial<InsertArticle>): Promise<Article | undefined>;
   deleteArticle(id: string): Promise<boolean>;
+  publishScheduledArticles(): Promise<number>;
   
   // Comments
   getComments(articleId: string): Promise<CommentWithReplies[]>;
@@ -67,10 +70,26 @@ export class DatabaseStorage implements IStorage {
   async getArticles(category?: Category): Promise<Article[]> {
     if (category) {
       return db.select().from(articles)
-        .where(eq(articles.category, category))
+        .where(and(eq(articles.category, category), eq(articles.status, "published")))
         .orderBy(desc(articles.publishedAt));
     }
+    return db.select().from(articles)
+      .where(eq(articles.status, "published"))
+      .orderBy(desc(articles.publishedAt));
+  }
+
+  async getAllArticles(): Promise<Article[]> {
     return db.select().from(articles).orderBy(desc(articles.publishedAt));
+  }
+
+  async searchArticles(query: string): Promise<Article[]> {
+    const searchPattern = `%${query.toLowerCase()}%`;
+    return db.select().from(articles)
+      .where(and(
+        eq(articles.status, "published"),
+        sql`(LOWER(${articles.title}) LIKE ${searchPattern} OR LOWER(${articles.content}) LIKE ${searchPattern} OR LOWER(${articles.excerpt}) LIKE ${searchPattern})`
+      ))
+      .orderBy(desc(articles.publishedAt));
   }
 
   async getArticle(id: string): Promise<Article | undefined> {
@@ -79,18 +98,38 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createArticle(article: InsertArticle): Promise<Article> {
-    const [newArticle] = await db.insert(articles).values(article).returning();
+    const articleData: any = { ...article };
+    if (article.scheduledPublishAt) {
+      articleData.scheduledPublishAt = new Date(article.scheduledPublishAt);
+    }
+    const [newArticle] = await db.insert(articles).values(articleData).returning();
     return newArticle;
   }
 
   async updateArticle(id: string, article: Partial<InsertArticle>): Promise<Article | undefined> {
-    const [updated] = await db.update(articles).set(article).where(eq(articles.id, id)).returning();
+    const articleData: any = { ...article };
+    if (article.scheduledPublishAt) {
+      articleData.scheduledPublishAt = new Date(article.scheduledPublishAt);
+    }
+    const [updated] = await db.update(articles).set(articleData).where(eq(articles.id, id)).returning();
     return updated;
   }
 
   async deleteArticle(id: string): Promise<boolean> {
-    const result = await db.delete(articles).where(eq(articles.id, id));
+    await db.delete(articles).where(eq(articles.id, id));
     return true;
+  }
+
+  async publishScheduledArticles(): Promise<number> {
+    const now = new Date();
+    const result = await db.update(articles)
+      .set({ status: "published", publishedAt: now })
+      .where(and(
+        eq(articles.status, "scheduled"),
+        sql`${articles.scheduledPublishAt} <= ${now}`
+      ))
+      .returning();
+    return result.length;
   }
 
   // Comments

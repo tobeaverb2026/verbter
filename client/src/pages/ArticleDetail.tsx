@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { CommentSection } from "@/components/CommentSection";
 import { DonationSection } from "@/components/DonationSection";
+import { ShareButtons } from "@/components/ShareButtons";
 import { Heart, Clock, ArrowLeft, Loader2 } from "lucide-react";
 import { format } from "date-fns";
 import { getVisitorId } from "@/lib/visitorId";
@@ -123,7 +124,7 @@ export default function ArticleDetail() {
         ))}
       </div>
 
-      <div className="flex items-center gap-4 mt-12 pt-6 border-t border-border">
+      <div className="flex flex-wrap items-center justify-between gap-4 mt-12 pt-6 border-t border-border">
         <Button
           variant={likedData?.liked ? "default" : "outline"}
           onClick={() => likeMutation.mutate()}
@@ -137,6 +138,8 @@ export default function ArticleDetail() {
           )}
           {article.likesCount} {article.likesCount === 1 ? "Like" : "Likes"}
         </Button>
+        
+        <ShareButtons title={article.title} />
       </div>
 
       <Separator className="my-12" />

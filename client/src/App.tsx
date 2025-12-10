@@ -8,6 +8,7 @@ import { Footer } from "@/components/Footer";
 import Home from "@/pages/Home";
 import ArticleDetail from "@/pages/ArticleDetail";
 import Admin from "@/pages/Admin";
+import About from "@/pages/About";
 import DonationSuccess from "@/pages/DonationSuccess";
 import NotFound from "@/pages/not-found";
 
@@ -17,6 +18,7 @@ function Router() {
       <Route path="/" component={Home} />
       <Route path="/article/:id" component={ArticleDetail} />
       <Route path="/admin" component={Admin} />
+      <Route path="/about" component={About} />
       <Route path="/donation-success" component={DonationSuccess} />
       <Route component={NotFound} />
     </Switch>
